@@ -40,7 +40,7 @@ Each tool covers a domain and uses an `action` parameter to select the operation
 
 | Tool | Domain |
 |------|--------|
-| `auth` / `auth_manage` | Sign-in/sign-up, 2FA, API key management, OAuth/PKCE sessions |
+| `auth` / `auth_manage` | PKCE sign-in and OAuth sessions; sign-up, 2FA and API key management on the earlier URLs only |
 | `user` / `user_manage` | Current user profile, contacts, invitations, user assets, account eligibility |
 | `org` / `org_manage` | Organization CRUD, members, invitations, assets, org discovery, ownership transfer |
 | `workspace` / `workspace_manage` | Workspace lifecycle & settings, archive, members, notes, share import, async-job status |

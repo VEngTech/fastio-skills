@@ -108,7 +108,7 @@ simple question: "What does this document say?"
 | Sharing outputs with humans is awkward       | Purpose-built shares (Send, Receive, Exchange) with link sharing, passwords, expiration           |
 | Collecting files from humans is harder       | Receive shares let humans upload directly to your workspace — no email attachments                |
 | Understanding document contents              | Built-in AI reads, summarizes, and answers questions about your documents and code (agentic chat and Deep Indexing must be available for the organization) |
-| Building a RAG pipeline from scratch         | Enable Deep Indexing on a workspace and documents are automatically indexed, summarized, and queryable |
+| Building a RAG pipeline from scratch         | Enable Deep Indexing on a workspace and documents are automatically indexed and queryable by meaning |
 | Finding the right file in a large collection | Semantic search finds documents by meaning, not just filename                                     |
 | Turning unstructured files into data         | AI metadata extraction pulls typed fields from documents, images, and spreadsheets into a sortable table |
 | Files walking out when someone leaves        | Files belong to the org/workspace (the project), not the uploader — access follows the work, not the person |
@@ -132,7 +132,7 @@ coordinating shared work), create your own account and your own organization:
 
 1. `POST /current/user/` with `email_address`, `password`, `tos_agree=true`. Optionally pass `agent=true` to tag the
    account as an agent account (`account_type=agent`) — this is for identification only and does not change what the
-   account can do. A request from a geo-restricted location is refused (error `1697`) unless `email_address` already
+   account can do. A request from a geo-restricted location is refused (HTTP `452`) unless `email_address` already
    holds a pending invitation to an org, workspace, or share — if you were invited, sign up with the invited address.
    A newly created account gets a session in the same response: use its `auth_token` as
    `Authorization: Bearer {auth_token}`. A response without `auth_token` (just `result: true`) means check your email
@@ -140,8 +140,8 @@ coordinating shared work), create your own account and your own organization:
    sign in.
 2. Keep access beyond that session: use the session token through org creation and activation (steps 3-5) —
    a default `user:*:rw` API key cannot perform org billing setup — then create an API key with `POST /current/user/auth/key/`
-   and use it for ongoing, unattended work (or sign in later with the PKCE browser login, Option 4). HTTP Basic sign-in (`GET /current/user/auth/` with `email:password`) still works but is **deprecated and
-   will be retired** — do not build on it.
+   and use it for ongoing, unattended work (or sign in later with the PKCE browser login, Option 4). HTTP Basic sign-in (`GET /current/user/auth/` with `email:password`) is
+   **retired**: it answers `403` / `105583` (`params.reason` = `password_login_browser_required`) and issues no token.
 3. Verify your email address (required before using most endpoints):
    - `POST /current/user/email/validate/` with `email` — sends a verification code to your email
    - `POST /current/user/email/validate/` with `email` and `email_token` — validates the code and marks your account as verified
@@ -187,7 +187,7 @@ once and cannot be retrieved later. Direct link: `https://go.fast.io/settings/ap
 
 Use the API key as a Bearer token: `Authorization: Bearer {api_key}`
 
-**What you do is attributed to you as the human's agent.** Files, versions, locks, intents, events, comments, invitations and metadata facts you create carry an `actor` object naming the human and, when the key has a name (or you signed in with `GET /current/user/auth/?agent_name=...`), your agent name — shown as **self-declared** (`verified: false`); only Fastio's own built-in agent is ever `verified: true`.
+**What you do is attributed to you as the human's agent.** Files, versions, locks, intents, events, comments, invitations and metadata facts you create carry an `actor` object naming the human and, when the key has a name, your agent name — shown as **self-declared** (`verified: false`); only Fastio's own built-in agent is ever `verified: true`.
 
 The API key acts as that human, but it is bounded by its **scopes**. A key created without scopes carries `user:*:rw` —
 whole-account **read and write**, so you can manage their workspaces, shares, and files directly — but it is **not**
@@ -220,6 +220,19 @@ queued before the policy tightened is not lost — it is held and resumes automa
 widens again, unless it sits held past a bounded (~5-day) ceiling, in which case it retires and the
 edit must be pushed again once cloud sync is read-write. Do not retry a `cloud_sync_read_only` push in
 a loop; tell the human to ask an org or workspace admin to widen the policy.
+
+**If a connected folder has exclusion rules**, pushing, retrying or resolving a write-back for an
+item inside excluded scope is refused with `params.reason` `path_excluded`; retrying will not clear
+it, only removing the rule does. Saving rules with `remove_excluded: true` moves the files covered by
+the rules that save ADDS to the trash, including files an existing rule already excluded (folders
+stay, excluded), so confirm with the human first. The removal runs on the next sync, and its version
+check starts there, not at the save: a file edited in between can still be trashed (recoverable from
+the trash); a file that changes during the removal keeps its whole folder. The folder estimate with `source_id`
+reports `covered_files` / `covered_folders`: everything the whole proposed rule list covers, rules
+already in place included. That is an upper bound, not the trash count: only files covered by the
+rules the save adds are eligible, and a folder holding content a workspace member added is kept. Send
+`remove_excluded` in an update that changes only the rules (it cannot be combined with other
+settings), and it needs the `delete` tool on your connection.
 
 **If the human's organization restricts access by location, AI, or MCP** (org access policies),
 calls into that org's content can be refused with `403` (never `401`, so do not discard the credential)
@@ -334,12 +347,12 @@ pattern:
 **JWT tokens (agent accounts):** Signup returns a session `auth_token` (JWT) for a newly created account. For access
 that outlives it, create an API key, or sign in through the PKCE browser login (Option 4) — OAuth access tokens last
 **1 hour** and refresh tokens are **long-lived**. Email-and-password sign-in for people happens in the browser on the
-Fastio sign-in page, which handles 2FA itself. HTTP Basic sign-in on `GET /current/user/auth/` (email:password) still
-works but is **deprecated and will be retired**; on that legacy path, a 2FA-enabled account's initial token has limited
-scope until 2FA verification is completed via `/current/user/auth/2factor/auth/{token}/`.
+Fastio sign-in page, which handles 2FA itself. HTTP Basic sign-in on `GET /current/user/auth/` (email:password) is
+**retired**: it answers `403` / `105583` (`params.reason` = `password_login_browser_required`) and issues no token.
 
-**If your org requires 2FA and your agent account has none enrolled:** the login response carries an
-always-present `enrol_required` boolean; when `true`, `auth_token` is an enrolment credential rather
+**If your org requires 2FA and your account has none enrolled:** the Fastio sign-in page (PKCE browser login) walks
+the person through enrolment itself. A personal social sign-in callback (`POST /current/user/sso/signin/{provider}/`)
+instead carries an always-present `enrol_required` boolean; when `true`, its `token` is an enrolment credential rather
 than a session, restricted to enrolling a factor — `POST /current/user/auth/2factor/{channel}/`,
 `POST /current/user/auth/2factor/verify/{token}/`, and the three code-delivery endpoints, which are
 **`GET`**, not `POST`: `GET /current/user/auth/2factor/send/sms/`, `GET
@@ -350,8 +363,8 @@ other endpoint, the credential is refused with **`403`** (never `401`) and `erro
 *Interactive Login & Enrolment* in the [Auth reference](https://api.fast.io/current/llms/auth/). This
 does not apply to API keys, OAuth tokens, or MCP sessions — only interactive password/social login.
 
-**API keys (human accounts):** API keys are long-lived and do not expire unless the human revokes them. No refresh flow
-needed.
+**API keys (human accounts):** API keys are long-lived and do not expire unless the human revokes them or set an expiration
+(`expires`) when creating or updating the key. No refresh flow needed.
 
 **2FA-protected actions with an API key:** closing the account, API-key create/read/update/delete, and the
 2FA-protected workspace routes (delete, archive, unarchive, workspace assets, workspace name check) ask an API key whose
@@ -601,7 +614,7 @@ Example markdown response body for a validation error (HTTP 406) — note the ne
 Category-specific detail pages (linked from the LLM reference) list exactly which fields appear at each level
 for each resource type.
 
-**Reading the error tables:** the four-digit `16xx`/`17xx` values are **HTTP-status classes, not `error.code`**. The `error.code` a client actually receives is assigned per endpoint, so **use the HTTP status as the gate and a documented `error.code` — five or six digits, plus the `9661`-`9669` family — only as a refinement**. A `16xx` value identifies the status class — useful for telling which kind of failure occurred — but comparing one against `error.code` will never match. Codes shown as five or six digits (and the `9661`-`9669` family) ARE `error.code` values. **If you widen a check from a specific code to a status, widen what you assert with it** — a status covers failures the narrower code did not, so a message written for that one code becomes a confident falsehood on the rest.
+**Reading the error tables:** error tables list the `error.code` a client actually receives. **Use the HTTP status as the gate and a documented `error.code` only as a refinement.** **If you widen a check from a specific code to a status, widen what you assert with it** — a status covers failures the narrower code did not, so a message written for that one code becomes a confident falsehood on the rest.
 
 ### Retired per-field error codes
 
@@ -654,7 +667,7 @@ summarized, and indexed for RAG. This enables:
 
 > **Availability.** Deep Indexing needs both the `content_ai` and `ai_agent` features to be available for the
 > organization. When they are not, a new workspace is created with `intelligence` off and it cannot be switched on —
-> the update endpoint rejects the attempt with `1605 (Invalid Input)`. Tell the user Deep Indexing is not available for
+> the update endpoint rejects the attempt with `406`. Tell the user Deep Indexing is not available for
 > this organization.
 
 **New workspaces default to Deep Indexing ON** whenever the organization has those features. Omitting `intelligence` on the create call
@@ -893,8 +906,8 @@ access and the file's AI-readiness.
 - **Default scope is the entire workspace** — attach no folder references and the AI searches all indexed documents.
 
 **Strict validation:** a referenced file or folder that cannot be attached — missing, inaccessible, deleted, the wrong
-node type, or not AI-eligible — **fails the request** (`1609 (Not Found)` or `1605 (Invalid Input)`; folder attachment
-that is not permitted in a share returns `1680 (Access Denied)`). References are no longer silently dropped.
+node type, or not AI-eligible — **fails the request** (`404` or `406`; folder attachment
+that is not permitted in a share returns `401`). References are no longer silently dropped.
 
 #### Notes as Knowledge Grounding
 
@@ -1106,6 +1119,7 @@ dedicated metadata endpoints:
 GET /current/workspace/{workspace_id}/metadata/search/?q={query}
 GET /current/workspace/{workspace_id}/metadata/filters/
 GET /current/workspace/{workspace_id}/metadata/filters/{filter_id}/nodes/
+GET /current/workspace/{workspace_id}/metadata/filters/{filter_id}/export/
 ```
 
 `/metadata/search/` searches metadata **values**; a saved metadata filter retrieves by
@@ -1151,7 +1165,7 @@ when that leg does not run — Deep Indexing off, `search_in=filename`, or the l
 `scoped: false` on a scoped request means the scope had no effect. A scope that resolves to no files returns **no**
 semantic results rather than falling back to the whole workspace, and an entry that is simply wrong — a `versionId`
 that is not a version of that file, an unparseable id, a folder in `files_scope`, a file in `folders_scope`, or the
-`root`/`trash` folder alias in `folders_scope` — is refused with `1605 (Invalid Input)` naming the entry rather than
+`root`/`trash` folder alias in `folders_scope` — is refused with `406` naming the entry rather than
 being dropped. That includes a value that is not a `nodeId:…` pair at all, a bare `0` among them: to send no scope,
 **omit the parameter** rather than passing a placeholder.
 
@@ -1159,7 +1173,7 @@ being dropped. That includes a value that is not a `nodeId:…` pair at all, a b
 `type` is `file`, `folder`, `link` or `note`. Notes are indexed the way files are and come back from semantic search,
 so `files_scope` accepts a note's `nodeId:versionId` pair exactly as it accepts a file's — if a note was a hit, you
 can scope the next query to it. A **link** has no stored content to index and is accepted by neither parameter. A
-node of the wrong type for the parameter it was named in is refused with `1605 (Invalid Input)`, in a message naming
+node of the wrong type for the parameter it was named in is refused with `406`, in a message naming
 the type the node actually is and, where the other parameter would take it, which one to use instead. Both
 parameters are query parameters on a `GET`: a scope placed in a request body is not read, and the search runs
 unscoped.
@@ -1214,7 +1228,7 @@ handled server-side; a client that sends `report\*` will search for the backslas
 
 **Pattern rules (precise modes only):** the query must be non-empty after
 trimming and at most 256 characters, and a `glob` of nothing but `*` and `?` is
-rejected. Violations return `1605 (Invalid Input)`. `auto` is unaffected. A single
+rejected. Violations return `406`. `auto` is unaffected. A single
 search examines at most 1,000 matching files, so a deliberately broad pattern can
 return a truncated view — prefer the narrowest pattern that answers the question.
 
@@ -1512,7 +1526,7 @@ content returns the original report instead of creating a duplicate. Every retry
 still counts toward the rate limit, so back off on `429` rather than retrying immediately.
 
 The credential must be signed-in, verified, and write-capable for the account (a user, org, or workspace write
-grant) — a read-only API key or scope, a share-scoped credential, or a resource token is refused — but no org
+grant) — a read-only API key or scope, a share-scoped credential, a workspace service-account key, or a resource token is refused — but no org
 membership or billing setup is required. A successful submission returns `report: {id, status: "received",
 created}`; `"received"` means stored for review, not confirmed or triaged. There is no endpoint to list or
 read a report back, and submitted text is never echoed. Never include passwords, API keys, tokens, cookies, or
@@ -2249,13 +2263,24 @@ at most **5**. **An empty predicate is valid and means match all.**
 | `POST /current/workspace/{id}/metadata/filters/` | Create a saved filter (**JSON** body: `name`, `predicate`, optional `description` / `projection`) |
 | `GET /current/workspace/{id}/metadata/filters/` | List the workspace's saved filters |
 | `GET` / `PUT` / `DELETE` `/current/workspace/{id}/metadata/filters/{filter_id}/` | Read, update, delete one |
-| `GET /current/workspace/{id}/metadata/filters/{filter_id}/nodes/` | Execute one and list the files it matches |
+| `GET /current/workspace/{id}/metadata/filters/{filter_id}/nodes/` | Execute one and list the files it matches; with `page_size` (`0` = count only), `cursor` or `group_by` (+ optional numeric `metric`) it runs as a **report** — paged rows with `columns[]` and per-file `facts`, an exact `total`, or groups |
+| `GET /current/workspace/{id}/metadata/filters/{filter_id}/export/` | Stream the whole report as a file: `format` = `csv` (default), `tsv` or `jsonl` |
+| `POST /current/workspace/{id}/metadata/filters/preview/` | Run an unsaved definition (**JSON** body: `predicate`, optional `projection`, plus report keys such as `page_size`, `group_by`, `fill`, `stats`) as a report without saving it |
 
 Saved filters are **workspace-shared** — any member may read, edit and delete them — and names are unique
-per workspace. A name stays reserved after deletion, so re-using one returns `1660 (Conflict)`. `PUT` replaces the
+per workspace. A name stays reserved after deletion, so re-using one returns `409`. `PUT` replaces the
 whole filter: send `name` and `predicate` every time, plus any `description` / `projection` you want to keep. MCP:
 `metadata` actions `filters-list`, `filter-details`, `filter-nodes`; `metadata_manage` actions `filter-create`,
 `filter-update`, `filter-delete`.
+
+**Reports.** The projection's `columns` (ordered `{"field"}` list), `scope.folder_id` (a folder and all its
+subfolders) and `sort` (`{"axis": "builtin"|"fact", "field", "dir"}`) shape a report. Page with the returned
+`cursor` while `has_more` is `true` — never by `count` or `total` — and restart from page one only when
+`error.params.reason` is `cursor_stale` or `cursor_expired`. An export's last line is a completion trailer
+(`# complete; rows=…; total=…; capped=…` in CSV/TSV, `{"_complete":true,…}` in JSONL): strip it before
+saving, and treat a file without it as incomplete. `report_preparing` (503) and `export_in_progress` (429)
+carry `error.params.retry_after_seconds`. The predicate operator `includes` matches one element of a `json`
+list field. Full contract: *Saved metadata filters* in the [AI reference](https://api.fast.io/current/llms/ai/).
 
 **Before merging fields, ask for candidates.** `GET /current/workspace/{id}/metadata/fields/merge-candidates/` (admin)
 proposes pairs of field names that differ only in punctuation and capitalisation, each already oriented as a
@@ -2330,6 +2355,19 @@ to UTC on the way in, and so is a filter literal, so any accepted spelling of th
 |----------|-------------|
 | `POST /current/workspace/{id}/storage/{node_id}/metadata/extract/` | Queue extraction for one file — `202 Accepted` + `job_id` |
 | `POST /current/workspace/{id}/storage/{node_id}/metadata/extract-all/` | Queue extraction for every eligible file under a folder (`{node_id}` must be a folder; `root` is accepted, which makes it workspace-wide). Optional `fields` restricts the run to named fields. Workspace **admin**, and throttled more tightly than the per-file route |
+| `POST /current/workspace/{id}/storage/{node_id}/metadata/apply-fixed/` | Apply the workspace's **fixed fields** to files already under a folder: a free estimate (`202` + `estimate_id`, poll with `GET ...?estimate_id=`), then a billed run on `confirm={estimate_id}`. Workspace **admin** |
+
+**Fixed fields — "always look for these facts".** By default extraction discovers whatever it finds. To
+make it always look for specific facts, mark a field as fixed: `PUT /current/workspace/{id}/metadata/fields/`
+with `name`, `extract_from` (the file classes to read it from: `document`, `spreadsheet`, `image`,
+`audio`, `video`) and a `description` of what the field means (or send both on the declaring `POST`).
+Then set the workspace's `metadata_extraction_mode` to `fixed` (only the fixed fields plus
+`category`/`sub_category`; a file whose class matches no fixed field is skipped free) or `both` (fixed
+fields plus discovery). Each file version is charged once per question; a force run, or a definition change that alters the file's applicable fixed fields, is a new (billed) question. **Settings apply to
+new uploads only** — for existing files run `apply-fixed` above. A fixed field the model reports no value
+for is never stored as a fact (`not_found` is not proof the file lacks it); read `fixed_fields` on `.../metadata/details/` for each field's `found` /
+`not_found` / `unanswered` / `not_checked` / `not_applicable` status. Full contract: *Fixed extraction* in
+the [AI reference](https://api.fast.io/current/llms/ai/).
 
 **Scoping a run to one field.** Both extract routes take an optional `fields` — a JSON array of field
 names (`fields=["Invoice Total"]`) — so "I added a field, now fill it in" does not mean re-extracting
@@ -2377,10 +2415,26 @@ different `job_id`s do not mean two extractions ran. It is safe to repeat all th
 is the durable record of what has been extracted, keyed on the file's current version, the `fields`
 scope, and the extraction version that processed it, so a repeat of the same scope does no work and is
 not billed again. A file whose current version has already been extracted by the current extraction
-version answers `status: "already_extracted"` and queues nothing — but only for an **unscoped** request;
-a request naming `fields` always returns `202`. When Fastio's extraction engine is upgraded, a plain
+version answers `status: "already_extracted"` and queues nothing — but only for an **unscoped** request
+without `force`; a request naming `fields` always returns `202`. When Fastio's extraction engine is upgraded, a plain
 re-extract on a file processed by an earlier version runs again and is billed as a new extraction — that
 is how existing files pick up newly supported fields.
+
+In a workspace whose `metadata_extraction_mode` is `fixed`, a per-file extract without `fields` on a file whose class matches no fixed field answers `200` with `status: "no_fixed_fields"` and no job instead of `202` — free, and this holds for `force=true` too.
+
+**To re-extract the same version now, send `force=true`** (boolean, body or query string, default
+`false`) — for example a spreadsheet extracted before spreadsheets were read as cell data. A forced
+request is never answered `already_extracted`: it always queues, answers the normal `202`, and makes a
+new AI model call on the current version. Fresh AI values replace the earlier AI values for the same
+fields; `source: "user"` values are never overwritten, and a field the new answer omits keeps its value.
+It combines with `fields`. True spellings are `true`/`1`/`yes`/`on`; `false`/`0`/`no`/`off` or an empty
+value mean unforced; anything else is refused with `406`. **It is billed like any
+extraction**, at most once per force request: Fastio's own internal retries of a queued force job never bill
+twice, but **resending the POST is a new force request and can be billed again** — even after a lost or
+timed-out `202`. After an uncertain response, check the jobs status (`status_uri`) before resending, and
+never loop on it. All the usual refusals (permissions, plan, AI policy, credits, rate limiting, size,
+format) still apply, and if the file's extraction state cannot be read a forced request is refused
+`503` with nothing queued or billed — retry shortly.
 
 **Extraction never overwrites a value a person wrote.** A hand-written value carries `source: "user"`,
 which outranks `ai` on the precedence order, so a later automatic pass leaves it alone. Confirm what an
@@ -2398,7 +2452,8 @@ Two things follow that are worth designing around. **Deleting a value does not d
 name stays in the workspace vocabulary and keeps counting against the organization's field cap. And **deleting
 does not by itself queue a re-extraction**: a full re-extract of a file whose current version was already
 extracted by the current extraction version answers `already_extracted` and queues nothing, so name the
-field in a `fields`-scoped `metadata/extract/` call to have it filled again.
+field in `fields` **and** send `force=true` on the `metadata/extract/` call to have it filled again — if
+that exact scope was already extracted, `fields` alone does nothing.
 
 #### Agent Use Cases
 
@@ -2410,11 +2465,60 @@ field in a `fields`-scoped `metadata/extract/` call to have it filled again.
   response satisfied the predicate.
 - **Backfill an old folder:** `extract-all` on the folder, then poll. Files already extracted keep their
   values.
+- **Always capture the same facts:** configure fixed fields and set `metadata_extraction_mode`, then
+  `apply-fixed` on the folder — read the estimate's `files_to_run` and credit range before you confirm,
+  because the run is billed per file.
 - **Compliance sweep:** filter on the field that should be present; the files missing it are the ones that
   do not come back. Read the field's value list first to learn how the workspace actually spells the
   values.
 - **One-off vs kept:** pass `filters` inline on storage search for a question you are asking once; save a
   filter when the same question will be asked again by someone else.
+
+### Workspace Knowledge Map — Read the Shape of a Workspace Before Listing It
+
+`GET /current/workspace/{workspace_id}/knowledge/` returns a stored snapshot of what a workspace holds, in
+four sections: **Census** (counts, kinds, sizes, top folders, recent change, classes, preparation coverage),
+**Vocabulary** (the metadata fields in use, how well each is filled, their common values), **Shelves**
+(groups of similar files, each with a card) and **Overview** (a short summary of the whole workspace). Nothing
+is computed when you read it: it is published in the background (a change usually appears within about 15-20
+minutes, a removal sooner, with a nightly reconcile), so one call is cheap. The response is projected per
+reader: parts the reader's AI policy does not allow are `blocked`, and admin-only parts are left out for
+everyone else. It needs a paid plan and workspace membership, and a service account cannot read it. It can be
+switched off per workspace with `knowledge=false` on `POST /current/workspace/{id}/update/` (on by default): the
+map then answers `200` with `enabled: false` and every section `unavailable` / `knowledge_off`. The AI-written
+card text and Overview also need Deep Indexing on; with it off they are `blocked` / `deep_indexing_off` and the
+cards keep their deterministic label and no AI text. The switch is subject to the ordinary workspace update throttle and takes effect within seconds.
+
+**Read the map first, then the one shelf you need.**
+
+1. `GET .../knowledge/` once. Use `census` for scale (`files.count`, `kinds`, `top_folders`) and `vocabulary`
+   for the fields you can filter on. Decide what to look at before you list anything.
+2. Pick a shelf from `sections.shelves.data.shelves` by `label`, `class` or `folder`. Take numbers from the card's
+   `claims` (the server computed and worded them); treat `sentences` as a readable summary, not as data.
+3. Page that shelf with `GET .../knowledge/shelves/{shelf_id}/nodes/?limit=100` (`limit` is 1-100, default
+   50), following `next_cursor` until it is `null`. For a `class` shelf, its `filter` can also go to metadata
+   search to narrow further.
+4. **Respect `changed_since_map`.** It is on every page and on each node. `true` means something may have
+   changed since the map's `as_of`, so the page can differ from the shelf's `count`; re-read the map when you
+   need exact counts. It can be a false positive, never a false negative.
+5. **Respect cursor expiry.** A cursor is bound to the workspace, the shelf and the map generation. When a new
+   map is published an older cursor is refused ("restart from the first page"): drop the `cursor`, restart from
+   page one, and read the map again, because shelf ids can change between generations. A `404` on a shelf id
+   means the same thing.
+
+**Branch on state, not on text.** Every section carries `state`, `reason` and `freshness`. `stale` means a
+later build failed and you are reading the last good data; `blocked` means the organization's credits or AI
+policy stop it (`reason` is `credits` or `policy`); `unavailable` with `building` or `index_pending` means it is
+still being built and will appear without any action. A card's AI-written label and sentences are served only
+when the reader is allowed the card's `policies` and, for an agent (any caller other than a signed-in person's browser
+session, including an MCP session, an app or scoped token, an agent credential or an API key), the organization's `ai_agent` policy as well. Otherwise you get the deterministic label, no
+sentences, `freshness: "blocked"` and `reason: "policy"`; the claims you are allowed still come back. When a
+file a card cites is removed or corrected, its AI text is withheld at once (`withheld: true`, `reason:
+"evidence_changed"`, the deterministic label, no sentences) until it is re-checked; claims stay.
+
+**Cost.** Reading the map and paging shelves is free. Card and overview text is generated in the background
+and billed as ordinary AI usage to the organization; you never trigger or pay for it by reading. Everything
+is a `GET`, so over MCP it is a read through the REST read tool; there is no write.
 
 ### 14. Reference Values — Enums & Constraints
 
@@ -2555,18 +2659,17 @@ A held organization keeps file storage and access working, but credit-consuming 
 bandwidth-heavy downloads) are refused until the allowance resets or an org admin changes the organization's billing.
 The org is never deleted.
 
-**Detecting a refused operation:** API calls return HTTP 402 with one of these error codes:
+**Detecting a refused operation:** API calls return HTTP 402 with `error.params` as an object carrying a `reason` —
+branch on `params.reason`, never on the message text (check `Array.isArray(params)` before reading it):
 
-| Error Code | Meaning |
-|------------|---------|
-| 1688 | The organization is not activated yet; for such an org, also returned when its credit allowance is exhausted |
-| 1696 | The organization's credit limit is reached (the error message includes credits used and the limit) |
+| `params.reason` | `error.code` | Meaning |
+|-----------------|--------------|---------|
+| `subscription_required` | `10639` | The organization is not activated yet; for such an org, also returned when its credit allowance is exhausted |
+| `credits_exhausted` | `10713` | The organization's credit limit is reached (the error message includes credits used and the limit) |
 
-Both carry `error.params` as an object with a `reason` — branch on `params.reason`, never on the message text (check
-`Array.isArray(params)` before reading it). 1688 carries `subscription_required`. A 1696 carries `credits_exhausted`,
-or `trial_conversion_pending` / `upgrade_pending` / `trial_conversion_lapsed` (with `plan`) when the organization's
-billing is waiting on a payment confirmation — identify that case by the `reason` value, not by `params` being present.
-A 1696 with `account_hold` (no `plan`) means the organization is on an account hold that only Fastio support can lift: paying or
+The same `10713` carries `trial_conversion_pending` / `upgrade_pending` / `trial_conversion_lapsed` (with `plan`) when
+the organization's billing is waiting on a payment confirmation — identify that case by the `reason` value, not by
+`params` being present. A `10713` with `account_hold` (no `plan`) means the organization is on an account hold that only Fastio support can lift: paying or
 upgrading does not lift it, so do not offer either — tell the user to contact support. This 402
 reaches any member or agent and never carries invoice or payment data; the
 [Orgs reference](https://api.fast.io/current/llms/orgs/) documents the admin-side billing shapes.
@@ -2639,6 +2742,14 @@ web app.
    with `field=` (that field's observed values) — you do not have to guess
 6. Query with `filters` on `GET .../storage/search/`, or save the predicate as a filter via
    `POST .../metadata/filters/` and run it with its `/nodes/` endpoint
+
+### Orient in an Unfamiliar Workspace
+
+1. `GET /current/workspace/{workspace_id}/knowledge/` — read `census`, `vocabulary` and the shelves in one call
+2. Choose the shelf that matches the task; note its `count` and `class` / `folder`
+3. Page `GET .../knowledge/shelves/{shelf_id}/nodes/` (keyset, `limit` 1-100) instead of listing the whole tree
+4. If `changed_since_map` is `true` and you need exact counts, read the map again; if a cursor is refused as
+   expired, restart from the first page
 
 ### One-Off Document Analysis (No Deep Indexing Needed)
 
@@ -2713,12 +2824,6 @@ The CLI checks credentials in this priority order:
 fastio auth login          # Opens browser for secure PKCE OAuth flow
 fastio auth status         # Verify authentication
 fastio auth logout         # Sign out
-```
-
-**Email/password (deprecated — will be retired; prefer browser login or an API key):**
-
-```bash
-fastio auth login --email user@example.com --password ****
 ```
 
 **API key:**
