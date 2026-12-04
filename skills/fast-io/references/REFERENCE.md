@@ -20,12 +20,12 @@ There are three ways to integrate with Fastio:
 
 | Integration | Best For | Get Started |
 |-------------|----------|-------------|
-| **CLI** | Terminal workflows, scripting, CI/CD pipelines, human operators | `npm install -g @vividengine/fastio-cli` |
+| **CLI** | Terminal workflows, scripting, CI/CD pipelines, human operators | See the [Fastio CLI install guide](https://github.com/VEngTech/fastio_cli#installation) |
 | **MCP Server** | AI agents (Claude, ChatGPT, Claude Code, Cursor, etc.) | Connect to `https://mcp.fast.io/mcp/tools` (ChatGPT: `/mcp/operations`; coding agents: `/mcp/code`) |
 | **REST API** | Custom applications, languages without MCP support | See API endpoints throughout this guide |
 
-**CLI** — The `fastio` command-line tool provides full platform access from the terminal. Install with
-`npm install -g @vividengine/fastio-cli` and authenticate with `fastio auth login`. The CLI also includes a built-in
+**CLI** — The `fastio` command-line tool provides full platform access from the terminal. Install it by following the
+[Fastio CLI install guide](https://github.com/VEngTech/fastio_cli#installation), then authenticate with `fastio auth login`. The CLI also includes a built-in
 MCP server mode (`fastio mcp`) for local AI agent integration. See the "CLI Tool" section below for full details.
 
 **MCP-enabled agents** should connect via the Model Context Protocol for the simplest integration — no raw HTTP calls
@@ -336,7 +336,7 @@ Full reference: *Service Accounts* in the [Workspaces reference](https://api.fas
 | Building inside a human's existing, active organization | Be invited as a member of the human's org or workspace and build there |
 | Human wants to authorize an agent without sharing credentials | Use PKCE browser login (Option 4) |
 | An integration or job confined to one workspace, independent of any person's account | Ask a workspace admin for a service-account key (Option 5) |
-| Terminal workflows, scripting, or CI/CD pipelines | Install the CLI: `npm install -g @vividengine/fastio-cli` |
+| Terminal workflows, scripting, or CI/CD pipelines | Install the CLI: see the [Fastio CLI install guide](https://github.com/VEngTech/fastio_cli#installation) |
 | Local AI agent needing Fastio access | Use the CLI's built-in MCP server: `fastio mcp` |
 
 ### Authentication & Token Lifecycle
@@ -2793,21 +2793,8 @@ and more. It's built in Rust for cross-platform performance and supports macOS, 
 
 ### Installation
 
-```bash
-# NPM (recommended)
-npm install -g @vividengine/fastio-cli
-
-# Or run without installing
-npx @vividengine/fastio-cli --help
-
-# Shell script
-curl -fsSL https://raw.githubusercontent.com/VEngTech/fastio_cli/main/install.sh | sh
-
-# From source (Rust 1.88+)
-cargo install --path .
-```
-
-Pre-compiled binaries are also available on the [GitHub releases page](https://github.com/VEngTech/fastio_cli/releases).
+Follow the [Fastio CLI install guide](https://github.com/VEngTech/fastio_cli#installation). It covers every supported install method, and pre-compiled
+binaries are also available on the [GitHub releases page](https://github.com/VEngTech/fastio_cli/releases).
 
 ### Authentication
 
@@ -2830,7 +2817,7 @@ fastio auth logout         # Sign out
 
 ```bash
 fastio auth api-key create --name "CI pipeline"
-export FASTIO_API_KEY=your-key-here
+export FASTIO_API_KEY=YOUR_API_KEY
 ```
 
 **2FA:**
@@ -2975,7 +2962,7 @@ and `/mcp/code` and the error names the `_manage` tool; the earlier URLs still r
 
 | Tools | Domain | Example read actions (`<tool>`) | Example write actions (`<tool>_manage`) |
 |-------|--------|---------------------------------|-----------------------------------------|
-| `auth` / `auth_manage` | Authentication (OAuth) | `status`, `check`, `scopes`, `api-key-list`, `oauth-list` | `pkce-login`, `pkce-complete`, `signout`, `oauth-revoke` |
+| `auth` / `auth_manage` | Authentication (OAuth) | `status`, `check`, `scopes`, `oauth-list`, `oauth-details` | `pkce-login`, `pkce-complete`, `signout`, `oauth-revoke` |
 | `org` / `org_manage` | Organizations | `list`, `details`, `limits`, `members`, `discover-all` | `create`, `update`, `create-workspace`, `invite-member` |
 | `workspace` / `workspace_manage` | Workspaces (workspaces are created with `org_manage` action `create-workspace`) | `list`, `details`, `check-name`, `read-note`, `jobs-status` | `update`, `archive`, `create-note`, `update-note`, `delete` |
 | `metadata` / `metadata_manage` | Workspace field vocabulary and value search | `fields-list`, `search`, `compound-search`, `eligible` | `fields-merge` (destructive and irreversible). 🔴 The **template and saved-view** actions are the ones that are gone — every `template-*`, `view-*`/`views-list`, `nodes-*`, `auto-match`, `preview-match`, `suggest-fields` and `extract-all`. A stale client may still list them; calling one returns either `9992` (deleted, no longer routes) or `410 Gone` (retired in place; see section 13 for the per-path `error.code`). Per-file metadata values live on the `storage` / `storage_manage` tools. |
@@ -2998,8 +2985,10 @@ and `/mcp/code` and the error names the `_manage` tool; the earlier URLs still r
 **Sign-in and account credentials on `/mcp/tools`, `/mcp/code` and `/mcp/operations`.** Sign-in is OAuth: the connection's own
 browser sign-in, or `auth_manage` action `pkce-login` when a human with a browser signs this session in. These URLs take
 no passwords, API-key secrets, two-factor or email codes, or share passwords, and they do not handle billing — sign-up,
-password sign-in and reset, email verification, two-factor codes, API-key creation, share password entry and the
-billing actions are not served there. Billing and account credentials are managed in the Fastio web app.
+password sign-in and reset, email verification, two-factor codes, API-key management (creating, listing, reading,
+updating or deleting keys), share password entry and the billing actions are not served there. Billing and account
+credentials are managed in the Fastio web app. The API-key actions remain only on the earlier URLs (`/mcp`,
+`/mcp/oauth`, `/mcp/key` and `/sse`).
 
 **Folder ZIP downloads.** `download` action `zip-url` returns a temporary `zip_url` carrying a `?token=` download token,
 bound to that one folder and valid for about 2 hours, so the ZIP is fetched with **no `Authorization` header**. (Code

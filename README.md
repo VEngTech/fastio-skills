@@ -120,14 +120,14 @@ Four ways to authenticate:
 | File | Description |
 |------|-------------|
 | `SKILL.md` | Complete agent guide — tool menu, MCP-server mechanics, authentication, and guardrails |
-| `references/REFERENCE.md` | Platform deep-dive — capabilities, concepts, URL construction |
-| `skills/fast-io/` | The same guide and reference laid out as a plugin skill (generated copy of the two files above) |
+| `skills/fast-io/references/REFERENCE.md` | Platform deep-dive — capabilities, concepts, URL construction |
+| `skills/fast-io/SKILL.md` | The same guide laid out as a plugin skill (generated copy of `SKILL.md`, with the reference link relative to `skills/fast-io/`) |
 | `.claude-plugin/plugin.json`, `.mcp.json` | Claude Code plugin manifest and its remote MCP server (`/mcp/tools`) |
 | `plugin.json`, `mcp.json` | Portable [Agent Plugins](https://agent-plugins.org) manifest and MCP configuration (`/mcp/tools`; the OpenAI package uses `/mcp/operations`) |
 
 ## Links
 
-- **Platform guide:** [references/REFERENCE.md](references/REFERENCE.md)
+- **Platform guide:** [skills/fast-io/references/REFERENCE.md](skills/fast-io/references/REFERENCE.md)
 - **API reference:** https://api.fast.io/llms.txt
 - **Website:** https://fast.io
 - **Privacy policy:** https://fast.io/privacy/
