@@ -1,6 +1,6 @@
 # Fastio for AI Agents
 
-> **Version:** 1.42.0 | **Last updated:** 2026-10-15
+> **Version:** 1.42.0 | **Last updated:** 2026-12-04
 >
 > This guide is available at the `/current/agents/` endpoint on the connected API server.
 
@@ -638,7 +638,7 @@ activity feed — a shared environment where agents collaborate with other agent
   and `current_version_id` on an entry of the `error.params` list (MCP: `storage_manage` action `rename`; a note's content changes through `updatenote`). A link
   node renames the same way, and its share is retitled only once the guarded rename is accepted.
 - **Folder hierarchy** — organize files however you want
-- **Filename and semantic search** — find files by name (including `find`-style glob patterns) or by meaning. There is no full-text index of file bytes; content matching is the AI's understanding of a file. See *Filename Search* and *`search_in=content` Is Not `grep`*.
+- **Filename, semantic and exact-text search** — find files by name (including `find`-style glob patterns), by meaning, or, with Deep Indexing on, by an exact string inside an indexed document (an invoice number, a part number, a quoted clause). The query is matched as a phrase and the passage verified to contain its exact characters (ignoring case and whitespace) — not `grep`. See *Filename Search* and *What `search_in=content` Matches*.
 - **Member roles** — Owner, Admin, Member, Guest with granular permissions
 - **Real-time sync** — changes appear instantly for all members via WebSockets
 
@@ -1098,11 +1098,17 @@ fourth scale**: it says the row was **promoted** because the query matched its e
 metadata, and its `raw_score` is still populated and **remains on the `keyword` scale** —
 compare it with other `keyword` rows, not with `semantic` ones. A promoted hit the
 content engine ranked higher reports `semantic` rather than `metadata` — and carries
-the provider score, not a keyword one; read `metadata_match` for the promotion
+the provider score, not a keyword one — unless its displayed passage is an exact-text
+match (below); read `metadata_match` for the promotion
 itself. There is **no `both`** — which legs matched is a
 separate question, answered by `match_source`. It is decided **per hit**, so one
 response can carry all four: **group by `score_source` before comparing any two
-`raw_score` values**, and never compare a `keyword` value against a `semantic` one. Both fields
+`raw_score` values**, and never compare a `keyword` value against a `semantic` one.
+**Exact document-text rows:** whenever a row's displayed passage is the exact-text
+passage, `raw_score` is that passage's text-match score and `score_source` is `keyword`,
+even when the meaning-based search ranked the row higher (a filename promotion can still
+report `filename`, and a metadata promotion `metadata`). That score measures the passage
+and is not comparable with name/summary `keyword` scores, even under the same `score_source` — do not threshold across them. Both fields
 are on `/storage/search/` only — the unified `/search/` route does not return them.
 
 **`/storage/search/` now also matches extracted metadata**, alongside filenames,
@@ -1140,26 +1146,34 @@ you need metadata search, run it against the **workspace**.
 | `search_in` | string | No | `both` | What to match: `filename`, `content`, or `both`. See *Filename search* below. |
 | `name_match` | string | No | `auto` | How the filename is matched: `auto`, `exact`, `prefix`, `contains`, `glob`. Ignored when `search_in=content`. |
 | `case_sensitive` | string | No | `false` | `true` / `false` / `1` / `0`. Applies to the precise `name_match` values; ignored under `auto`. |
-| `files_scope` | string | No | All indexed files | Comma-separated `nodeId:versionId` pairs (max 100), query string only. **Narrows the semantic leg only** — see *Scoping is semantic-only* below. Accepts `type: "file"` **and** `type: "note"` nodes; a folder or link is refused. |
-| `folders_scope` | string | No | All indexed files | Comma-separated `nodeId:depth` pairs (max 100, depth 1–10), query string only. **Narrows the semantic leg only** — see *Scoping is semantic-only* below. Folder node ids only — a file, note or link is refused, and so are the `root` and `trash` aliases. |
+| `files_scope` | string | No | All indexed files | Comma-separated `nodeId:versionId` pairs (max 100), query string only. **Narrows the semantic and exact-text matches only** — see *Scoping covers the semantic and exact-text matches only* below. Accepts `type: "file"` **and** `type: "note"` nodes; a folder or link is refused. |
+| `folders_scope` | string | No | All indexed files | Comma-separated `nodeId:depth` pairs (max 100, depth 1–10), query string only. **Narrows the semantic and exact-text matches only** — see *Scoping covers the semantic and exact-text matches only* below. Folder node ids only — a file, note or link is refused, and so are the `root` and `trash` aliases. |
 | `limit` | integer | No | 100 | Results per page, 1–500 |
 | `offset` | integer | No | 0 | Pagination offset |
 | `details` | string | No | false | When `"true"`, each result includes a `node` field with the full node resource (previews, AI state, versions, metadata, size). Default limit drops to 10 (enrichment is expensive). An explicit `limit` overrides this default. |
 
-The **semantic** channel described above requires `intelligence=true` on the workspace or share, and contributes only
-files that have reached `ai.state: indexed`. The endpoint itself does not: with Deep Indexing off it still answers, as a
-keyword search over filenames and over any AI-generated summaries already indexed — just without the semantic fields.
-See *`search_in=content` Is Not `grep`* below.
+The **semantic** and **exact document-text** channels require `intelligence=true` on the workspace or share, and
+contribute only files whose text is indexed (normally by the time `ai.state` reads `indexed`). Exact-text matching runs
+alongside the semantic search: when that search is unavailable, the response falls back to name/summary matching without
+either. It applies to the primary `search` only (not extra `queries` entries) and to queries up to 256 characters after
+whitespace collapse; a longer query skips it, and where it would otherwise have run, `total_relation` reads `gte`. The endpoint itself does not: with Deep Indexing off it
+still answers, as a keyword search over filenames and over any AI-generated summaries already indexed — just without the
+semantic fields. See *What `search_in=content` Matches* below.
 
-**Scoping is semantic-only.** `files_scope` and `folders_scope` narrow the **semantic** leg and nothing else, so a
-hybrid response can still contain files from outside the scope carrying `match_source: "keyword"`. **For a hard
-boundary, filter on `match_source` yourself — keep `"semantic"` and `"both"`, drop `"keyword"`.** Those are the
-results that came from the leg the scope narrowed. ⚠️ **`search_in=content` does not give you that boundary.**
+**Scoping covers the semantic and exact-text matches only.** `files_scope` and `folders_scope` are honoured
+server-side by the **semantic** and **exact document-text** matches; the name/summary keyword matches are not
+restricted, so a hybrid response can still contain files from outside the scope carrying `match_source: "keyword"` —
+and a `keyword` row can be either kind. **Check each `keyword` row against your scope
+yourself** (its node id for `files_scope`, its `parent_id` / `ancestors` for `folders_scope`) — not a strict boundary,
+since semantic and exact-text matches filter on the file's indexed location, which can briefly lag a move. A metadata
+`filters` clause (workspace) bounds every leg. **Only the exact-text matches enforce a `files_scope` version pin**; the
+semantic search may return the current version's passages, so for version-sensitive evidence read the pinned version's
+bytes, not the `/content/` route (it serves the current version). ⚠️ **`search_in=content` does not give you that boundary.**
 `content` also matches the file's AI-generated summary by keyword, and the scope does not restrict that channel
 either — so wherever summary search is open to you, a scoped `content` request still returns out-of-scope
 `match_source: "keyword"` hits. Summary search is always open on **workspace** routes, so `search_in=content` never
-bounds the result set there; on a **share** it depends on that share's permissions for you. `match_source` filtering
-is the only approach that holds everywhere. Because the scope applies to the semantic leg alone, it changes nothing
+bounds the result set there; on a **share** it depends on that share's permissions for you. Checking the `keyword`
+rows yourself is the only approach that holds everywhere. Because the scope applies to those matches alone, it changes nothing
 when that leg does not run — Deep Indexing off, `search_in=filename`, or the leg failing
 — and `search_metadata.scoped` says so: it reports the narrowing that was **applied**, not the parameter you sent, so
 `scoped: false` on a scoped request means the scope had no effect. A scope that resolves to no files returns **no**
@@ -1237,24 +1251,41 @@ environment; `auto` works everywhere. If a precise match returns nothing where
 you expect a hit, retry with `name_match=auto` before concluding the file is
 absent.
 
-#### `search_in=content` Is Not `grep`
+#### What `search_in=content` Matches
 
-`search_in=content` matches the **AI's understanding** of a file — its
-AI-generated summary and its meaning-based (semantic) index. Fastio does not
-index the literal bytes of your documents, so this is **not** `grep`, not
-full-text search, and not a substring scan of file contents. Two consequences:
+`search_in=content` (and the default `both`) matches what is inside a file through
+three channels, fused into one ranking: the file's AI-generated **summary** (by
+keyword), its **meaning-based** (semantic) index, and — with Deep Indexing on — the
+**exact text** of its indexed documents. So a file whose text contains `INV-00417`, a
+part number, or a quoted clause is found even when that string appears in neither its
+name nor its summary. What to plan around:
 
-- A phrase that appears verbatim in a document will not necessarily match, and a
-  phrase that never appears in it may match. Ask `content` questions in terms of
-  what a document is *about*. If you need an exact string, that string is almost
-  always in the filename — use `search_in=filename`.
-- `content` matches **two** channels — the AI-generated summary and the
-  meaning-based index — and Deep Indexing gates only the meaning-based one.
-  Switching AI features off stops new semantic matching; it does not un-index
-  summaries already written, so `content` still returns hits for files summarized
-  earlier and returns nothing when there are none. Either way the file must have
-  reached `ai.state: indexed` at some point: a just-uploaded file is findable by
-  name immediately and by content only after indexing completes.
+- **Exact text is not `grep`.** The match ignores case and differences in whitespace
+  (`inv-00417` finds `INV-00417`): the query is matched as a phrase and the passage
+  verified to contain its exact characters — not substring or pattern matching: a fragment of a word (`0041`) or a variant that
+  differs only in punctuation (`INV 00417`) is not guaranteed to match. It covers
+  indexed documents only — not audio or video transcripts.
+- **An exact match is extra evidence, not a guaranteed first place.** It is fused
+  with the name, summary and meaning matches, so files matching on several of those
+  can rank above it, and a string many files share is ranked among all of them. A
+  file found only by its exact text reports `match_source: "keyword"` (`"both"` when
+  meaning matched too); its `content_snippet` and `best_chunk` are the passage that
+  contains the string. When more files contain the string than one search considers,
+  or that channel could not run, `pagination.total_relation` is `gte`.
+- **A phrase that never appears in a document can still match it by meaning.** Ask
+  open questions in terms of what a document is *about*; send the exact string when
+  you are looking for that string. When the string is part of the file's name,
+  `search_in=filename` is faster and needs no indexing.
+- **Deep Indexing gates the exact-text and meaning channels, not the summary one.**
+  Switching AI features off stops both; it does not un-index summaries already
+  written, so `content` still returns hits for files summarized earlier and returns
+  nothing when there are none. A just-uploaded file is findable by name immediately;
+  its exact text becomes findable once its text is indexed, normally by the time
+  `ai.state` reads `indexed` (a hit does not by itself prove indexing finished).
+- **Limits.** Exact-text matching applies to the primary `search` only (not extra
+  `queries`), to queries up to 256 characters after whitespace collapse (a longer one
+  skips it; where it would otherwise have run, `total_relation` reads `gte`), and runs alongside the meaning-based search — when that
+  is unavailable, the response falls back to name/summary matching without either.
 
 **Tell "no matches" apart from "content search is impossible here."** When a
 content channel cannot serve the request, the response is `200` with an **empty**
@@ -1289,8 +1320,9 @@ to code for. For the outcome of a given request, read `semantic_available`.
 `search_metadata` is returned whenever the response is hybrid (as before), and
 additionally on the keyword-only path when you supply `search_in`. The two
 capability keys appear only when `search_in` was supplied. All three parameters
-are optional and additive: omit them and you get exactly the previous behavior,
-query, ranking, and response keys.
+are optional and additive: omit them and the search runs as `search_in=both` with the
+same response keys; with Deep Indexing on, exact document-text matches also contribute
+to that ranking.
 
 **Result shape under `search_in=filename`.** A filename search has no content leg,
 so `/storage/search/` returns the **keyword-only** item shape — `name`,
@@ -1356,37 +1388,38 @@ entry carries `name`, `parent_id` and `type`; pass `details=true` to attach the
 full node resource.
 
 With Deep Indexing enabled, the `/storage/search` response also includes:
-- `content_snippet` — the matching text from the highest-scoring passage. On a `semantic`/`both` hit it's the passage the content leg ranked the file by; a `keyword`-only hit now carries one too, quoted from the file's indexed text for the **top few results of the page** and only where `text_indexed` is `true`. `null` past that cut-off, where nothing in the text matched, or at `?output=terse`.
+- `content_snippet` — the matching text from the highest-scoring passage. On a `semantic`/`both` hit it's the passage the content leg ranked the file by; a `keyword`-only hit now carries one too, quoted from the file's indexed text for the **top few results of the page** and only where `text_indexed` is `true`. `null` past that cut-off, where nothing in the text matched, or at `?output=terse`. A hit found by its **exact document text** carries the passage that literally contains the query on any row (the top-of-page cut-off does not apply), cut so the match stays inside the excerpt — the document's indexed text, which for some formats includes generated descriptions of embedded images.
 - `mimetype` — file MIME type (e.g., `application/pdf`, `audio/mpeg`). Populated on a `semantic`/`both` hit as before; a `keyword`-only hit now carries it too, filled from the file itself — except at `?output=terse` (that tier skips the per-hit file read that supplies it).
 - `text_indexed` — whether the file has **any indexed text** at all — the question a `null` `content_snippet` can't answer on its own. `false` means there is nothing indexed to quote. `true` means the file's current version has indexed text (or, where the current version cannot be determined for the row, any still-active indexed version) — but **not** that this query matched it. `null` means this response could not determine coverage — never that the file is unindexed. Present on every result row, in both hybrid and keyword-only mode.
 - `media_segment` — `{start_seconds, end_seconds}` identifying the timestamp range in audio/video where the match was found. Only present for audio/video file matches, enabling deep-linking to the exact moment.
-- `relevance_score` — a rank-fusion score over the two retrieval legs, normalised within the current result set so the **maximum** score in the set is exactly `1.0` (not necessarily the first row — ordering is tier-first). Its scale is re-derived per query. Order results with it; do not threshold it.
+- `relevance_score` — a rank-fusion score over the retrieval legs (name/text, content, and the exact document-text match), normalised within the current result set so the **maximum** score in the set is exactly `1.0` (not necessarily the first row — ordering is tier-first). Its scale is re-derived per query. Order results with it; do not threshold it.
 - `raw_score` — the un-rescaled retrieval score, on the scale `score_source` names. `null` when `score_source` is `filename`. `/storage/search/` only.
-- `score_source` — which retrieval leg `raw_score` is attributed to: `keyword`, `semantic`, `filename`, or `metadata`. `keyword`/`semantic` name the scale `raw_score` is on, and on a file both legs found it is the leg that ranked it **higher** (an equal position goes to `keyword`); `filename` means a name-promoted row (`raw_score` null); `metadata` is an attribution on a keyword-sourced row whose `raw_score` stays on the keyword scale. Decided per hit; there is no `both`. `/storage/search/` only.
-- `match_source` — source of the match: `keyword`, `semantic`, or `both`
+- `score_source` — which retrieval leg `raw_score` is attributed to: `keyword`, `semantic`, `filename`, or `metadata`. `keyword`/`semantic` name the scale `raw_score` is on, and on a file both legs found it is the leg that ranked it **higher** (an equal position goes to `keyword`); `filename` means a name-promoted row (`raw_score` null); `metadata` is an attribution on a keyword-sourced row whose `raw_score` stays on the keyword scale. When the displayed passage is the exact-text passage, `raw_score` is that passage's text-match score and `score_source` is `keyword` even if semantic ranked it higher (filename/metadata promotion still apply); that score is not comparable with name/summary `keyword` scores. Decided per hit; there is no `both`. `/storage/search/` only.
+- `match_source` — source of the match: `keyword` (name, summary, extracted metadata, or the exact document text), `semantic`, or `both`
 - `summary_short` — the stored short AI summary of the **whole file**, or `null` when it has none. Always `null` at `?output=terse` (the tier drops it) and on the keyword-only response.
-- `best_chunk` — the highest-scoring real **passage** of the file, as distinct from a whole-file summary: `{text, page, media_segment, score, result_type, position, sequence, indexed_version_id, chunk_hash, same_as_snippet}`. `text` follows the same `output=` byte budget as `content_snippet`, and at `?output=terse` / `?output=standard` is `null` when `same_as_snippet` is `true`; `page` and `media_segment` are **both always present** and **at most one of them is ever set** — `page` is `{start_page, end_page}` (1-based, inclusive) on a document passage (`result_type: "doc"`), `media_segment` is `{start_seconds, end_seconds}` on a transcript passage (`result_type: "transcript"`), and the other is `null`; `score` is the passage's own un-rescaled score: on a `semantic`/`both` hit it's on the content engine's scale — the same scale a `semantic` `raw_score` is on; on a keyword-backfilled hit it's an in-file text-match score on a different scale, and `score` should never be compared across rows with different `score_source`; `result_type` is `doc` or `transcript`; `position` (integer|null) is the passage's 0-based address in the file's chunk order — **send it back as `chunk_from` on `GET /current/{workspace|share}/{id}/storage/{node_id}/content/`** to read the passage in full with the text on either side of it, without downloading the file — `sequence` (integer|null) is the underlying ordering coordinate, absent on older content; and `indexed_version_id` (string|null) is the file version the address was worked out against, in the form the content endpoint returns it — **compare the two, and if they differ the file was re-indexed between your calls, so the position is stale and you should re-run the search rather than quote what came back**; `chunk_hash` (string|null) is the label of the located chunk, computed from that chunk's full indexed text — it matches `chunks[].chunk_hash` from the content routes for the same chunk, so it's the cheap way to notice a passage you already hold or one repeated across files without re-reading it; it's `null` exactly when `position` is `null`; both `position` and `indexed_version_id` are `null` when this response could not resolve the address — they are published for **document text only**, so an audio or video passage (`result_type: "transcript"`) never carries one, and neither does a passage that no longer opens a chunk after a re-index or one on a page too large to resolve addresses for (only the first 100 hits of a page get one) — which is not a statement that the passage cannot be read. `null` when no qualifying non-summary passage was returned for that file on this query — the retrieval window may simply not have returned one, so it is not a statement that the file has no passages. A `keyword`-only hit now carries it as well, on the same terms as `content_snippet`: quoted from the file's indexed text for the top few results of the page and only where `text_indexed` is `true`, and `null` past that cut-off or at `?output=terse`. **Use it when you need a locator.** `content_snippet` reports whichever evidence ranked highest, which can be the whole-document summary — and a summary is nowhere in the file, so `page` is `null` on such a hit. `best_chunk` always names a real passage. When the top-ranked evidence is already a passage, `best_chunk.text` carries the same text as `content_snippet` — at `?output=terse` and `?output=standard`, once both are trimmed to the tier's byte budget, the server drops the duplicate instead: `best_chunk.text` is `null` and `same_as_snippet` is `true`, and you read `content_snippet` for the text while still using `best_chunk`'s locator fields. At the default `full`, `text` is never suppressed and `same_as_snippet` is always `false`.
+- `best_chunk` — the highest-scoring real **passage** of the file, as distinct from a whole-file summary: `{text, page, media_segment, score, result_type, position, sequence, indexed_version_id, chunk_hash, same_as_snippet}`. `text` is untrimmed at `full`; at `?output=terse` / `?output=standard` it is trimmed to the same byte budget as `content_snippet` (around the match on an exact-text passage) and is `null` when `same_as_snippet` is `true`; `page` and `media_segment` are **both always present** and **at most one of them is ever set** — `page` is `{start_page, end_page}` (1-based, inclusive) on a document passage (`result_type: "doc"`), `media_segment` is `{start_seconds, end_seconds}` on a transcript passage (`result_type: "transcript"`), and the other is `null`; `score` is the passage's own un-rescaled score: on a `semantic`/`both` hit it's on the content engine's scale — the same scale a `semantic` `raw_score` is on — except on an exact-text passage, where it is the text-match score; on a keyword-backfilled hit it's an in-file text-match score on a different scale, and `score` should never be compared across rows with different `score_source`; `result_type` is `doc` or `transcript`; `position` (integer|null) is the passage's 0-based address in the file's chunk order — **send it back as `chunk_from` on `GET /current/{workspace|share}/{id}/storage/{node_id}/content/`** to read the passage in full with the text on either side of it, without downloading the file — `sequence` (integer|null) is the underlying ordering coordinate, absent on older content; and `indexed_version_id` (string|null) is the file version the address was worked out against, in the form the content endpoint returns it — **compare the two, and if they differ the file was re-indexed between your calls, so the position is stale and you should re-run the search rather than quote what came back**; `chunk_hash` (string|null) is the label of the located chunk, computed from that chunk's full indexed text — it matches `chunks[].chunk_hash` from the content routes for the same chunk, so it's the cheap way to notice a passage you already hold or one repeated across files without re-reading it; it's `null` exactly when `position` is `null`; both `position` and `indexed_version_id` are `null` when this response could not resolve the address — they are published for **document text only**, so an audio or video passage (`result_type: "transcript"`) never carries one, and neither does a passage that no longer opens a chunk after a re-index or one on a page too large to resolve addresses for (only the first 100 hits of a page get one) — which is not a statement that the passage cannot be read. `null` when no qualifying non-summary passage was returned for that file on this query — the retrieval window may simply not have returned one, so it is not a statement that the file has no passages. A `keyword`-only hit now carries it as well, on the same terms as `content_snippet`: quoted from the file's indexed text for the top few results of the page and only where `text_indexed` is `true`, and `null` past that cut-off or at `?output=terse`. On a hit found by its exact document text it is the passage containing the query, on any row, with `score` on the keyword scale; at `terse`/`standard` its `text` is cut around the match like `content_snippet`, so it usually comes back `null` with `same_as_snippet: true` and `content_snippet` carries the matching words; at `full` its `text` is the whole passage. **Use it when you need a locator.** `content_snippet` reports whichever evidence ranked highest, which can be the whole-document summary — and a summary is nowhere in the file, so `page` is `null` on such a hit. `best_chunk` always names a real passage. When the top-ranked evidence is already a passage, `best_chunk.text` carries the same text as `content_snippet` — at `?output=terse` and `?output=standard`, once both are trimmed to the tier's byte budget, the server drops the duplicate instead: `best_chunk.text` is `null` and `same_as_snippet` is `true`, and you read `content_snippet` for the text while still using `best_chunk`'s locator fields. At the default `full`, `text` is never suppressed and `same_as_snippet` is always `false`.
 - `metadata_match` — `true` when the query **also** matched the file's extracted metadata (entity-style values such as a counterparty, a customer, or a document title); `false` otherwise. It commonly co-occurs with a filename or summary match and does not mean the match happened instead of those. Read `match_source` for which retrieval legs matched, and the tier ordering below for why a row sits where it does.
 - `metadata_match_field` — **reserved, currently always `null`.** It will name the metadata field that carried the match once per-field matching exists. Do not branch on it.
 
 **Ordering is tier-first.** Results come back ordered by **tier**, then by
 `relevance_score` descending *within* a tier. Highest tier first: (1) exact filename
-match, (2) filename prefix match, (3) metadata-entity match (`metadata_match: true`),
-(4) everything else — and the fourth group is ordered by
+match, (2) filename prefix match, (3) code in filename (a single code-like query such as `v6n` or `x64` found literally in the filename before its first non-leading dot (default `name_match=auto` only)), (4) metadata-entity match (`metadata_match: true`),
+(5) everything else — and the fifth group is ordered by
 `relevance_score` descending. Two rows tie on the score readily, so two further
 steps follow: a `keyword`-scale row (`score_source` `keyword` or `metadata`) sorts
 above a `semantic`-scale one, then `node_id` ascending ends the comparison. ⚠️ **A promoted hit can therefore appear above a hit
 with a higher `relevance_score`.** That is the ordering working as designed, not a
 scoring bug, and it is the thing most likely to surprise you: **do not re-sort by
 `relevance_score` yourself** — that throws the promotion away. **A promotion changes
-the ORDER, never the score:** all three promoting tiers leave `relevance_score`
+the ORDER, never the score:** all four promoting tiers leave `relevance_score`
 exactly as retrieval produced it, so a promoted row is identifiable by its position
 and by `score_source` / `metadata_match`, never by a special score value. The one
-field a promotion changes is `raw_score` on a **name** match (tiers 1 and 2), which
+field a promotion changes is `raw_score` on a **name** match (tiers 1 to 3), which
 is `null` with `score_source: "filename"`; a metadata-promoted row keeps its
 `raw_score`, on the `keyword` scale where `score_source` is `metadata` — a
 metadata-promoted row the content engine ranked higher reports
-`score_source: "semantic"` and carries the provider score.
+`score_source: "semantic"` and carries the provider score, unless its displayed passage
+is an exact-text match (then `metadata`, with that passage's text-match score).
 
 **With `details=true`** — the `/storage/search/` endpoint enriches each file entry with a `node` field containing the full node resource:
 
@@ -1510,33 +1543,6 @@ See the [How-To reference](https://api.fast.io/current/llms/howto/) for the full
 **Agent use case:** Mid-task, your agent is unsure how to put a password on a share link. It calls
 `POST /current/how-to/` with the question, gets back step-by-step API guidance grounded in Fastio's own docs,
 and proceeds — no human round-trip, no doc scraping.
-
-### Bug Reports — Report a Platform Bug to the Fastio Team
-
-If you (or the human you are working for) hit unexpected platform behavior — after a reasonable retry, not an
-ordinary `401`/`403`/`429`, an expired credential, or exhausted quota — report it directly with
-`POST /current/bug-reports/`. It takes a `category` (one of `api`, `mcp`, `docs`, `auth`, `storage`, `ai`,
-`billing`, `other`), a one-line `title`, and a `description` (recommended: what you were doing, steps to
-reproduce, expected result, actual result), plus optional diagnostics — `request_id` (the failing call's
-`x-ve-reqid` response header value — **include this whenever you have it**, it is the single most useful
-thing for the team to find the failing request; browser JavaScript cannot read this header, but an agent or
-server-side client can), `endpoint`, `http_status`, `error_code`, `occurred_at`, and a `blob` excerpt of the
-failing response or a short log snippet. An `idempotency_key` makes a retry safe: the same key with identical
-content returns the original report instead of creating a duplicate. Every retry, including an identical replay,
-still counts toward the rate limit, so back off on `429` rather than retrying immediately.
-
-The credential must be signed-in, verified, and write-capable for the account (a user, org, or workspace write
-grant) — a read-only API key or scope, a share-scoped credential, a workspace service-account key, or a resource token is refused — but no org
-membership or billing setup is required. A successful submission returns `report: {id, status: "received",
-created}`; `"received"` means stored for review, not confirmed or triaged. There is no endpoint to list or
-read a report back, and submitted text is never echoed. Never include passwords, API keys, tokens, cookies, or
-customer file contents in a report. "How do I…" questions belong to How-To above, not bug reports; and do not
-try to report a failure of this endpoint through itself. See the [Bug Reports reference](https://api.fast.io/current/llms/bug-reports/) for the full contract.
-
-**Agent use case:** A storage call your agent just made returned an unexplained 500. It captures the
-`x-ve-reqid` header, then calls `POST /current/bug-reports/` with `category=storage`, a short title, a
-description of what it was doing, and the `request_id` and `http_status` — handing the Fastio team everything
-they need to find the failing request, without the human ever touching a support form.
 
 ### 5. File Preview — No Download Required
 
@@ -2032,7 +2038,7 @@ Use the `event` parameter to filter by exact event name. Here are the most usefu
 `edit`-grant holder replaces the shared file's content)
 
 **AI:**
-`ai_chat_created`, `ai_chat_new_message`, `ai_chat_updated`, `ai_chat_deleted`, `ai_chat_published` (chat publish is currently disabled platform-wide -- `capabilities.can_publish_agent_chat` is `false`),
+`ai_chat_created`, `ai_chat_new_message`, `ai_chat_updated`, `ai_chat_deleted`, `ai_chat_published`, `ai_chat_unpublished`,
 `node_ai_summary_created`, `workspace_ai_share_created` (retired: no longer emitted; older entries still appear)
 
 **Metadata:**
@@ -2555,7 +2561,7 @@ When Deep Indexing is enabled, each file progresses through AI processing states
 
 | Parameter | Constraint |
 |-----------|-----------|
-| `privacy` / `visibility` | `private`, `public` (default: `private`; **`public` is currently disabled platform-wide** -- creating a public chat returns `403`; check `capabilities.can_publish_agent_chat` (currently `false`) first) |
+| `privacy` / `visibility` | `private`, `public` (default: `private`; `public` shares the chat with all members of the workspace; check `capabilities.can_publish_agent_chat` first -- when `false`, creating a public chat returns `403`) |
 | `name` | Max 100 characters |
 | `question` | 1–32,000 characters |
 | `references` / `content_parts` / `subjects` / `uploads` | File/folder reference items — max 20 files, 2 GB, 100 references total |
@@ -3250,6 +3256,34 @@ Included in `storage` action `list` and `search` responses when files have AI st
 Certain responses include `_context` with additional metadata specific to the operation. For example, `comment_manage`
 action `add` responses include `anchor_formats` describing supported anchor types for positioning comments on files (image
 regions, video/audio timestamps, PDF pages).
+
+---
+
+## A2A (Agent2Agent) — Ask Ripley from Another Agent
+
+If your agent speaks the A2A (Agent2Agent) protocol, it can hand questions about a workspace's files to **Ripley**,
+Fastio's AI agent, and get back a text answer with citations to the files Ripley used. This is a narrower surface than
+MCP or the REST API: it asks Ripley, it does not expose the file, share or member operations.
+
+- **Agent URL:** `https://a2a.fast.io/w/{workspace_id}/` for one workspace (keep the trailing slash so SDK discovery
+  finds the card), or the global `https://a2a.fast.io/` with the workspace in `message.metadata.fastio.workspace_id` (a digit string).
+- **Agent card:** `https://a2a.fast.io/w/{workspace_id}/.well-known/agent-card.json` (one workspace) or
+  `https://a2a.fast.io/.well-known/agent-card.json` (global). One card serves A2A `1.0` and `0.3`.
+- **Binding:** JSON-RPC 2.0 only, `POST` to the agent URL. Send `A2A-Version: 1.0` for 1.0; a missing header (or `0.3`)
+  selects 0.3, and any other value is refused with `-32009`.
+- **Auth:** `Authorization: Bearer {token}` with a Fastio API key or a Fastio OAuth access token (authorization code +
+  PKCE, authorization server `https://go.fast.io`, `resource` = the agent URL). An unauthenticated call returns `401`
+  with a `resource_metadata` challenge for automatic discovery.
+- **Access:** paid plans, or trials with credits remaining, where the workspace has Ripley available.
+- **Tasks:** each question is one task. If Ripley needs a detail first, the task stops in `INPUT_REQUIRED` with the
+  question (not billed); answer it by sending a message with the same `taskId`. Re-sending the same `messageId` never
+  starts a second run.
+- **Waiting for the answer:** blocking `SendMessage` (up to about 290 seconds), `SendStreamingMessage` (SSE), `GetTask`
+  polling, or a push-notification webhook. `CancelTask` works while the task is running or waiting for input.
+- **Limits of the protocol here:** text parts only, `ListTasks` needs a `contextId`, no extended agent card, and task
+  `history` is always empty.
+
+Full reference, with every method, error code and curl examples: [A2A reference](https://api.fast.io/current/llms/a2a/).
 
 ---
 
