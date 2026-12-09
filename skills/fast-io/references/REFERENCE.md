@@ -234,11 +234,11 @@ rules the save adds are eligible, and a folder holding content a workspace membe
 `remove_excluded` in an update that changes only the rules (it cannot be combined with other
 settings), and it needs the `delete` tool on your connection.
 
-**If the human's organization restricts access by location, AI, or MCP** (org access policies),
+**If the human's organization restricts access by location, AI, MCP, or A2A** (org access policies),
 calls into that org's content can be refused with `403` (never `401`, so do not discard the credential)
 and `params.reason` of `geo_restricted` (your network location or IP range is blocked — retrying from the
 same place will not help), `mcp_access_denied` (the org does not allow access through the Fastio MCP for
-this user), or `ai_policy_denied` / `ai_policy_workspace_not_allowed` (the org turned off the AI feature
+this user), `a2a_access_denied` (the org does not allow access through A2A clients for this user), or `ai_policy_denied` / `ai_policy_workspace_not_allowed` (the org turned off the AI feature
 named in `params.feature` for this user or workspace). Account-level calls are unaffected, and lists
 that span several orgs simply omit the blocked org's rows. `access_policy_unavailable` (`503`) is
 transient — retry it. Otherwise tell the human; only an org admin can change these policies.
@@ -264,7 +264,7 @@ invite separately.
 
 Alternatively, the human can invite the agent programmatically:
 - **Org:** `POST /current/org/{org_id}/members/{agent_email}/` with `permissions` (`member` or `admin`; required)
-- **Workspace:** `POST /current/workspace/{workspace_id}/members/{agent_email}/` with `permissions` (`member`, `admin` or `guest`; omitted means `member`)
+- **Workspace:** `POST /current/workspace/{workspace_id}/members/{agent_email}/` with `permissions` (`member`, `admin`, `guest` or `view`; omitted means `member`). `view` is the read-only Viewer role; `guest` can add and edit files
 
 An org may restrict who can invite outsiders onto a share, portal or workspace: a `403` with
 `params.reason` of `external_invites_denied` or `external_invites_object_denied` means that policy
@@ -308,8 +308,8 @@ workspace: not a person's account, not a billable seat, and hidden from member l
 - **Getting the key.** A workspace admin or owner calls `POST /current/workspace/{workspace_id}/service_accounts/create/`
   with a `name` and a `role` (`viewer` or `editor`). The response contains the key (`fio_sa_` + 43 characters) **once**;
   store it as a secret. Use it as `Authorization: Bearer {service_account_key}`.
-- **What it can do.** `viewer`: list, read, download and search files, and AI chat, in its workspace. `editor`: also
-  upload, edit, move, rename and trash files, read and write a file's metadata, check job status, and comment. Neither role can manage members, create shares or File Shares,
+- **What it can do.** `viewer`: list, read, download and search files, read metadata, fields, eligible files and saved filters, run compound metadata search, and AI chat, in its workspace. `editor`: also
+  upload, edit, move, rename and trash files, save, edit and delete saved filters, write a file's metadata, check job status, and comment. Neither role can manage members, create shares or File Shares,
   use Agent Intents, empty the trash, change settings, or open WebSocket / realtime sessions — poll
   `GET /current/activity/poll/{workspace_id}` instead. Anything outside its allowance answers `403` with
   `params.reason` = `service_account_not_permitted`; do not retry it.
@@ -639,7 +639,7 @@ activity feed — a shared environment where agents collaborate with other agent
   node renames the same way, and its share is retitled only once the guarded rename is accepted.
 - **Folder hierarchy** — organize files however you want
 - **Filename, semantic and exact-text search** — find files by name (including `find`-style glob patterns), by meaning, or, with Deep Indexing on, by an exact string inside an indexed document (an invoice number, a part number, a quoted clause). The query is matched as a phrase and the passage verified to contain its exact characters (ignoring case and whitespace) — not `grep`. See *Filename Search* and *What `search_in=content` Matches*.
-- **Member roles** — Owner, Admin, Member, Guest with granular permissions
+- **Member roles** — Owner, Admin, Member, Guest, Viewer (read-only) with granular permissions
 - **Real-time sync** — changes appear instantly for all members via WebSockets
 
 #### Deep Indexing: On or Off
