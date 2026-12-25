@@ -31,7 +31,7 @@ The URL fixes the tool set for the session. A client without an `Authorization` 
 
 The server exposes one of two tool sets, chosen by the URL (see Connecting):
 
-- **Named mode (35 tools; 37 where cloud import is enabled)** — action-routed tools covering the full REST surface. Each area has a read tool (`storage`) and a `_manage` tool for its create, update and delete actions (`storage_manage`).
+- **Named mode (35 tools, plus the pairs the deployment enables)** — action-routed tools covering the full REST surface. Each area has a read tool (`storage`) and a `_manage` tool for its create, update and delete actions (`storage_manage`).
 - **Code mode (8 tools)** — a lightweight set (`auth`, `auth_manage`, `upload`, `upload_manage`, `search`, `execute`, `execute_manage`, `how-to`) for headless coding agents (e.g. Claude Code, Cursor, Codex). `search` discovers content or API endpoints; `execute` makes structured authenticated GET calls and `execute_manage` the writes.
 
 ## Tools (Named mode)
@@ -40,7 +40,7 @@ Each tool covers a domain and uses an `action` parameter to select the operation
 
 | Tool | Domain |
 |------|--------|
-| `auth` / `auth_manage` | PKCE sign-in and OAuth sessions; sign-up, 2FA and API key management on the earlier URLs only |
+| `auth` / `auth_manage` | PKCE sign-in and OAuth sessions; 2FA and API key management on the earlier URLs only |
 | `user` / `user_manage` | Current user profile, contacts, invitations, user assets, account eligibility |
 | `org` / `org_manage` | Organization CRUD, members, invitations, assets, org discovery, ownership transfer |
 | `workspace` / `workspace_manage` | Workspace lifecycle & settings, archive, members, notes, share import, async-job status |
@@ -86,12 +86,10 @@ No MCP prompts are registered.
 
 ## Authentication
 
-Four ways to authenticate:
+Accounts are created on the website at https://fast.io. Two ways to authenticate:
 
-1. **Agent account** — `auth_manage action=signup` creates an agent account. Signup does not auto-sign-in; follow it with `auth_manage action=signin`, then verify the email.
-2. **API key** — `auth_manage action=set-api-key` with a key from an existing human account; you operate as that human.
-3. **Sign in** — `auth_manage action=signin` with email and password.
-4. **PKCE browser login** — `auth_manage action=pkce-login` → user approves in browser → `auth_manage action=pkce-complete`. Secure OAuth 2.0 flow without sharing a password. Not for headless agents.
+1. **API key** — `auth_manage action=set-api-key` with a key from an existing human account; you operate as that human.
+2. **PKCE browser login** — `auth_manage action=pkce-login` → user approves in browser → `auth_manage action=pkce-complete`. Secure OAuth 2.0 flow without sharing a password. Not for headless agents.
 
 ## Core Capabilities
 
