@@ -14,14 +14,14 @@ compatibility: >-
   via Streamable HTTP: /mcp/tools for the named tool set, /mcp/code for code mode.
 metadata:
   author: fast-io
-  version: 3.17.0
+  version: 3.18.0
 homepage: "https://fast.io"
 ---
 
 # Fastio MCP Server -- AI Agent Guide
 
-**Version:** 3.17
-**Last Updated:** 2026-12-27
+**Version:** 3.18
+**Last Updated:** 2026-12-28
 
 > **Platform reference.** For a comprehensive overview of Fastio's capabilities, key concepts, and plans, see [skills/fast-io/references/REFERENCE.md](skills/fast-io/references/REFERENCE.md).
 
@@ -216,6 +216,8 @@ Batch is a specialized option only for "multiple small files in one shot." Read 
 > **⚠️ Never guess `filesize` for content you haven't produced yet.** A common failure: pick `create-session` with a guessed `filesize` (e.g. 8000), generate the content (4443 bytes), then `finalize` rejects with code `10522` (`chunks (4443) do not match size (8000)`). **The session cannot recover — it must be canceled and retried.** Use `stream-upload` for any generated, transformed, or unknown-size content — it auto-detects size and auto-finalizes.
 
 **Stream restrictions:** stream sessions cannot use `chunk`/`finalize` (406); chunked sessions cannot use `stream` (406); stream is single-shot. For files approaching/exceeding the `POST /blob` 100 MB cap, switch to the chunked flow and call `upload action=limits` first to confirm the plan's max file size.
+
+> **File hashes.** By default the server sends a CRC-32C of the bytes on `chunk`, `stream`, `stream-upload` and `batch`. To send your own, pass `hash` with `hash_algo` (on `batch`, inside each `files[]` entry; top-level values are ignored there): `md5`, `sha1`, `sha256`, `sha384`, `sha3-512` (FIPS 202 SHA3-512, not SHA-512) or `crc32c`. When reading, a node's `hash` is in the algorithm named by its `hash_algo`, which varies between files (`sha256`, `sha384` or `sha3-512`): read it from the node, never infer it from the length, and compare hashes only when the algorithms match. An empty `hash` (usually for seconds after an upload) means it is not known yet, whatever `hash_algo` says.
 
 > **Binary vs text content.** `content` is **text-only** (stored verbatim UTF-8). `content` is for text you are composing on the fly, NOT for shipping an existing file. For binary, use `POST /blob` → `blob_id`; `content_base64` is a last resort that fails above a few MB. Putting base64 in `content` corrupts the file. (`folder_id` aliases `parent_node_id` on `create-session`/`stream-upload`/`web-import`, but on `batch` `folder_id` is the canonical name.)
 
